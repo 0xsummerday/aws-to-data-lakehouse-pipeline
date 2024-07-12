@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 
 from pyspark import StorageLevel
 from pyspark.sql import SparkSession
@@ -35,41 +36,41 @@ def get_spark_session(appname, minio_url, minio_access_key, minio_secret_key):
 
 def extract(sc, bucket_name, raw_data_path):
     return (
-        sc.read.format("csv")
+        sc.read.format("com.databricks.spark.csv")
         .option("header", "true")
         .option("inferSchema", "true")
         .option("delimiter", ",")
         .option("mode", "DROPMALFORMED")
-        .load(f"s3a://{bucket_name}/{raw_data_path}")
+        .load("s3a://" + os.path.os.path.join(bucket_name, raw_data_path))
     )
 
 
-def main():
-    # Spark session
-    spark = get_spark_session("ETL", "http://minio:9000", "minio", "minio12345")
+# spark session
+spark = get_spark_session("ETL", "http://minio:9000", "spark", "spark12345")
+# Set log4j
+log4jLogger = spark._jvm.org.apache.log4j
+logger = log4jLogger.LogManager.getLogger("ETL_LOGGER")
+logger.setLevel(log4jLogger.Level.INFO)
+# sdf = sdf.persist(StorageLevel.DISK_ONLY)
+# sdf.unpersist()
+sdf = extract(spark, "raw-data", "bitcoinity_data.csv")
+sdf = sdf.withColumn("Time", sdf["Time"].cast("timestamp").alias("Time"))
 
-    # Set log4j
-    log4jLogger = spark._jvm.org.apache.log4j
-    logger = log4jLogger.LogManager.getLogger("ETL_LOGGER")
-    logger.setLevel(log4jLogger.Level.INFO)
+sdf = sdf.withColumn(
+    "party_ts",
+    F.concat_ws(
+        "-",
+        F.year(F.col("Time")),
+        F.month(F.col("Time")),
+        F.dayofmonth(F.col("Time")),
+    ),
+)
 
-    # Extract data
-    sdf = extract(spark, "raw-data", "bitcoinity_data.csv")
-    sdf = sdf.withColumn("Time", sdf["Time"].cast("timestamp").alias("Time"))
+sdf.printSchema()
+logger.info(f"the count is {sdf.count()}")
 
-    # Persisting data if needed (optional)
-    # sdf = sdf.persist(StorageLevel.DISK_ONLY)
-    # sdf.unpersist()
+sdf.write.format("delta").mode("overwrite").option("mergeSchema", "true").partitionBy(
+    "party_ts"
+).save("s3a://raw-data/delta/party")
 
-    # Show schema and sample data
-    sdf.printSchema()
-    sdf.show(5)
-
-    # Write data in Delta format
-    sdf.write.format("delta").mode("overwrite").save("s3a://raw-data/delta")
-
-    spark.stop()
-
-
-if __name__ == "__main__":
-    main()
+spark.stop()
