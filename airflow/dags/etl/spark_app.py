@@ -45,32 +45,30 @@ def extract(sc, bucket_name, raw_data_path):
     )
 
 
-# spark session
-spark = get_spark_session("ETL", "http://minio:9000", "spark", "spark12345")
+# Spark session
+spark = get_spark_session("ETL", "http://minio:9000", "root", "root12345")
+
 # Set log4j
 log4jLogger = spark._jvm.org.apache.log4j
 logger = log4jLogger.LogManager.getLogger("ETL_LOGGER")
 logger.setLevel(log4jLogger.Level.INFO)
-# sdf = sdf.persist(StorageLevel.DISK_ONLY)
-# sdf.unpersist()
-sdf = extract(spark, "raw-data", "bitcoinity_data.csv")
-sdf = sdf.withColumn("Time", sdf["Time"].cast("timestamp").alias("Time"))
 
+req_field = ["Time", "bitbay", "bitfinex", "bitstamp"]
+sdf = extract(spark, "raw-data", "bitcoinity_data.csv")
+sdf = sdf.select(*req_field)
+sdf = sdf.withColumn("Time", sdf["Time"].cast("timestamp").alias("Time"))
 sdf = sdf.withColumn(
     "party_ts",
     F.concat_ws(
-        "-",
-        F.year(F.col("Time")),
-        F.month(F.col("Time")),
-        F.dayofmonth(F.col("Time")),
+        "-", F.year(F.col("Time")), F.month(F.col("Time")), F.dayofmonth(F.col("Time"))
     ),
 )
 
+sdf = sdf.select([F.col(x).alias(x.lower()) for x in sdf.columns])
 sdf.printSchema()
-logger.info(f"the count is {sdf.count()}")
 
 sdf.write.format("delta").mode("overwrite").option("mergeSchema", "true").partitionBy(
     "party_ts"
-).save("s3a://raw-data/delta/party")
+).save("s3a://raw-data/delta/bitcoin_data/")
 
 spark.stop()
